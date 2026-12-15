@@ -91,6 +91,7 @@ function milestones(){
  add('protect-booked','Protection adviser meeting booked','Book a simulated meeting with a financial adviser to discuss protection.',d.bookings.protection,'calendar');
  add('protected','Protection reviewed','Complete the simulated protection review.',d.protected,'shield');
  group='Super Contributions';
+ add('tax-saved','First $1,000 in estimated tax savings','Record tax deductions and salary sacrifice with estimated savings of $1,000.',taxGroups(loggedRecords()).reduce((n,g)=>n+(g.saving||0),0)>=1000,'trend');
  fhssAwards(add);
  buyersData().forEach((_,i)=>{
   group=esc(buyerName(i))+'’s FHSS ATO milestones';
@@ -104,7 +105,7 @@ function achievementDate(m){
  return today();
 }
 function initialiseAchievementGroups(){
- if(!d.provider||d.achievementGroupsVersion===3)return;
+ if(!d.provider||d.achievementGroupsVersion===4)return;
  const earned={...d.earned};
  for(const m of milestones()){
   if(!m.met||earned[m.id])continue;
@@ -114,7 +115,7 @@ function initialiseAchievementGroups(){
   if(m.id==='advice-booked')prior=earned.plan;
   earned[m.id]=prior||achievementDate(m);
  }
- const old=d.earned;d.earned=earned;d.achievementGroupsVersion=3;
+ const old=d.earned;d.earned=earned;d.achievementGroupsVersion=4;
  try{localStorage.setItem(key,JSON.stringify(d))}catch{d.earned=old;delete d.achievementGroupsVersion}
 }
 function achievementDestination(id){
@@ -129,6 +130,7 @@ function achievementDestination(id){
  if(id==='advice-booked'||id==='plan')return ['stage3','#adviceMeeting'];
  if(id==='advice-reviewed')return ['plan',''];
  if(id.startsWith('advice-'))return ['stage6','#implementationTasks'];
+ if(id==='tax-saved')return ['fhss','.ledger'];
  if(id==='approved')return ['stage5','[data-form="approval"]'];
  if(id.startsWith('buy-step-'))return ['stage7','[data-check="'+id.slice(9)+'"]'];
  if(id.startsWith('protect-step-'))return ['stage8','[data-check="'+id.slice(13)+'"]'];
@@ -158,12 +160,12 @@ function focusAchievement(){
 }
 
 function achievementList(){
- const groups=new Map(),items=milestones(),earned=d.earned||{},order=new Map(Object.keys(earned).map((id,i)=>[id,i]));
+ const groups=new Map(),items=milestones().filter(isCelebration),earned=d.earned||{},order=new Map(Object.keys(earned).map((id,i)=>[id,i]));
  const unlocked=m=>!!earned[m.id]&&(!m.live||m.met);
  for(const item of items){if(!groups.has(item.group))groups.set(item.group,[]);groups.get(item.group).push(item)}
  function tile(m){
   const date=String(earned[m.id]||'').slice(0,10);
-  return '<a href="#'+achievementDestination(m.id)[0]+'" data-achievement="'+esc(m.id)+'" class="awardTile '+(unlocked(m)?'lit':'')+'">'+ico(m.icon)+'<div><strong>'+m.name+'</strong><small>'+m.description+'</small></div><span class="awardState">'+(unlocked(m)?'✓ Earned<br>'+esc(niceDay(date)) :'Upcoming')+'</span></a>';
+  return '<a href="#'+achievementDestination(m.id)[0]+'" data-achievement="'+esc(m.id)+'" class="awardTile '+(unlocked(m)?'lit':'')+'">'+ico(m.icon)+'<div><strong>'+m.name+'</strong><small>'+m.description+'</small></div><span class="awardState">'+(unlocked(m)?'✓ Earned<br>'+esc(niceDay(date)) :'Upcoming')+'</span></a>'+(unlocked(m)?'<button class="textbutton" data-share-award="'+m.id+'">Share milestone</button>':'');
  }
  const count=items.filter(unlocked).length;
  const sections=[...groups].map(([title,list])=>{
@@ -184,9 +186,9 @@ function showWins(items){
 function snapshotPage(){
  const history=d.snapshots||[];
  return page('Update your finances','Record today’s balances to see how your purchase fund is tracking.')+
- '<form id="newSnapshot" class="card stack snapEditor"><div class="eyebrow">'+icon('finances')+' New snapshot</div><h2>How much have you saved?</h2>'+num('cash','Cash saved for your home ($)',d.entered.cash||d.cash?d.cash:'',true)+
+ '<div class="foot">'+jump('FHSS dashboard','fhss','action')+jump('Life after purchase','afford')+jump('Document vault','vault')+'</div>'+fundsCard()+'<form id="newSnapshot" class="card stack snapEditor"><div class="eyebrow">'+icon('finances')+' New snapshot</div><h2>How much have you saved?</h2>'+num('cash','Cash saved for your home ($)',d.entered.cash||d.cash?d.cash:'',true)+
  (hasFamilyGift()?giftField(d.giftAmount??''):'')+'<p class="muted">Enter your total balance today. Your previous snapshots stay in your history.</p><details><summary>Update investments and debts</summary><div class="formgrid">'+Object.entries(snapshotFields).slice(1).map(([k,label])=>num(k,label+' ($)',d.entered[k]||d[k]?d[k]:'')).join('')+'</div></details><button class="action">Save snapshot</button></form>'+
- '<div class="foot">'+jump('Edit income, expenses and financial details','finances','secondary')+'</div>'+ledgerCard()+'<section class="card mini"><h2>Snapshot history</h2>'+(history.length?history.slice().reverse().map((s,i)=>{
+ '<div class="foot">'+jump('Edit income, expenses and financial details','finances','secondary')+'</div><section class="card mini"><h2>Snapshot history</h2>'+(history.length?history.slice().reverse().map((s,i)=>{
  const prev=history[history.length-i-2],sum=s.balances.cash+s.balances.houseInvest+(s.balances.fhss||0)+(s.balances.expectedReturn||0)+(s.balances.giftAmount||0),delta=prev?sum-prev.balances.cash-prev.balances.houseInvest-(prev.balances.fhss||0)-(prev.balances.expectedReturn||0)-(prev.balances.giftAmount||0):0;
  return '<details><summary>'+esc(new Date(s.time).toLocaleString('en-AU',{timeZone:'Australia/Sydney',dateStyle:'medium',timeStyle:'short'}))+' · '+money(sum)+'</summary><p>'+(prev?(delta>=0?'+':'−')+money(Math.abs(delta))+' since previous snapshot':'First recorded purchase fund')+'</p><div class="summary">'+Object.entries({...snapshotFields,...(s.balances.giftAmount!==undefined?{giftAmount:'Expected family cash gift'}:{}),...(s.balances.expectedReturn!==undefined?{expectedReturn:'Expected tax return'}:{}),...(s.balances.fhss!==undefined?{fhss:'Estimated FHSS release'}:{})}).map(([k,l])=>'<div><small>'+l+'</small><b>'+money(s.balances[k])+'</b></div>').join('')+'</div></details>';
  }).join(''):'<p>Your first saved snapshot will appear here.</p>')+'</section>';

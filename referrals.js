@@ -45,7 +45,7 @@ function teamSection(){
   const p=directoryEntry(d.team?.[role]?.code);
   return '<div class="teamLine">'+(p?referralName(p)+'<button type="button" class="textbutton" data-unlink="'+p.code+'">Remove</button>':'<strong>'+title+'</strong><button type="button" class="secondary" data-add-team>Link by code</button>')+'</div>';
  });
- return '<section class="card" id="yourTeam"><h2>Your team</h2><p>Linked professionals can see your household name, journey progress, purchase month and estimated review dates in this demo.</p>'+rows.join('')+'<div class="foot"><button type="button" class="textbutton" data-add-team>Add or change a code</button></div></section>';
+ return '<section class="card" id="yourTeam"><h2>Your team</h2><p>Linked professionals can see your household name, journey progress, purchase month and estimated review dates in this demo.</p>'+rows.join('')+(Object.keys(d.team||{}).length?shareControls():'')+'<div class="foot"><button type="button" class="textbutton" data-add-team>Add or change a code</button></div></section>';
 }
 function referralForm(code=''){
  return '<form id="referralCode" class="stack"><label class="field">Referral code<input name="ref" autocomplete="off" autocapitalize="characters" placeholder="Enter your code" maxlength="24" value="'+esc(code)+'" required></label><p class="refError" role="alert"></p><button class="action">Check code</button></form>';
@@ -69,18 +69,18 @@ function openTeamEditor(){
 }
 function finishReferral(){
  removeReferral();delete d.referralSetup;
- if(d.newBuyer){delete d.newBuyer;startFlow()}
+ if(d.newBuyer){delete d.newBuyer;startQuick()}
  else {persist();go('profile')}
 }
 function referralSummary(){
  const draft=d.walk?.answers||{};
  const names=d.names||[draft.name0,draft.buyers==='Couple'?draft.name1:''].filter(Boolean).join(' & ');
- const done=completed();
- const stage=d.settled?(d.protected?'Journey complete':stages[7]):d.walk?'Setting up · '+(flowSteps()[d.walk.at]?.group||'Household details'):stages[first()-1];
- return {name:names||'New household',stage,completed:done.filter(Boolean).length,
+ const done=journeyState().map(s=>s.complete);
+ const stage=d.settled?(d.protected?'Journey complete':journeyGroups[5].name):d.walk?'Setting up · '+(flowSteps()[d.walk.at]?.group||'Household details'):journeyGroups[done.indexOf(false)]?.name||'Journey complete';
+ return {name:names||'New household',stage,completed:done.filter(Boolean).length,stageCount:6,
   desired:d.desired||draft.desired||'',funded:d.goalDone?percent():null,
   gap:d.goalDone?Math.max(0,target()-availablePurchaseFunds()):null,
-  monthly:d.financeDone?d.monthly:null,updated:today(),settled:d.settled,approved:done[4],
+  monthly:d.financeDone?d.monthly:null,updated:today(),settlement:d.settlement,settled:d.settled,approved:completed()[4],protected:d.protected,extra:Object.values(d.team||{}).some(l=>l.details)?permittedSummary():null,
   advice:!!d.bookings.adviser?.done,adviceDate:d.bookings.adviser?.date,
   brokerDate:d.bookings.broker?.done?'':d.bookings.broker?.date,
   income:finishedIncome(buyersData()),contributed:loggedRecords().length>0,
@@ -131,22 +131,23 @@ function referralLink(p,tag){
 }
 function clientRows(records){
  if(!records.length)return '<p class="strip">No matching referrals yet. Share your link or try a new demo buyer.</p>';
- return records.map(({summary:s,tag})=>{
+ return records.map(record=>{
+  const {summary:s,tag}=record;
   const timing=reviewTiming(s);
-  return '<details class="clientRecord"><summary><strong>'+esc(s.name)+'</strong><small>'+esc(s.stage)+' · '+s.completed+'/8 stages complete</small></summary>'+
+  return '<details class="clientRecord"><summary><strong>'+esc(s.name)+'</strong><small>'+esc(s.stage)+' · '+s.completed+'/'+(s.stageCount||8)+' stages complete</small></summary>'+
    '<div class="fundLines"><div><span>Purchase target</span><b>'+(s.desired?esc(s.desired.slice(0,7)):'Pending')+'</b></div><div><span>Deposit progress</span><b>'+(s.funded==null?'Pending':s.funded+'%')+'</b></div></div>'+
-   '<small>Updated '+niceDay(s.updated)+(tag?' · '+esc(tag):'')+'</small></details><div class="reviewDates"><div><small>Finance application review</small><strong>'+timing.finance+'</strong></div><div><small>FHSS advice</small><strong>'+timing.advice+'</strong></div></div>';
+   '<small>Updated '+niceDay(s.updated)+(tag?' · '+esc(tag):'')+'</small>'+professionalWork(record)+'</details><div class="reviewDates"><div><small>Finance application review</small><strong>'+timing.finance+'</strong></div><div><small>FHSS advice</small><strong>'+timing.advice+'</strong></div></div>';
  }).map(row=>'<article class="card clientCard">'+row+'</article>').join('');
 }
 function proDashboard(){
  const p=directoryEntry(sessionStorage.getItem(professionalSession));
  if(!p)return professionalLogin();
  const tag=localStorage.getItem('fha-source-'+p.code)||'';
- const clients=localHouseholds().filter(x=>x.team?.[p.role]?.code===p.code&&x.summary).map(x=>({summary:x.summary,tag:x.team[p.role].tag}));
+ const clients=localHouseholds().filter(x=>x.team?.[p.role]?.code===p.code&&x.summary).map(x=>({id:x.id,summary:x.summary,tag:x.team[p.role].tag,link:x.team[p.role],work:readWork(x.id,x.team[p.role])}));
  clients.sort((a,b)=>Number(reviewTiming(b.summary).due)-Number(reviewTiming(a.summary).due)||a.summary.name.localeCompare(b.summary.name));
  portalShell('Referred clients','<div class="spread">'+referralName(p)+'<button class="textbutton" data-pro-exit>Sign out</button></div>'+
  '<section class="proHero"><div class="eyebrow">Professional dashboard</div><h1>Referred clients</h1><div class="proStats"><div><strong>'+clients.length+'</strong>Households</div><div><strong>'+clients.filter(x=>reviewTiming(x.summary).due).length+'</strong>Review now</div></div></section>'+
- '<section class="card stack"><div class="spread"><h2>Invite a buyer</h2><button class="secondary" data-copy="code">'+p.code+' · Copy</button></div>'+
+ pipeline(clients)+'<section class="card stack"><div class="spread"><h2>Invite a buyer</h2><button class="secondary" data-copy="code">'+p.code+' · Copy</button></div>'+
  '<form id="createInvite" class="stack"><label class="field">Custom link label<input name="tag" maxlength="40" placeholder="e.g. June workshop" value="'+esc(tag)+'"></label><button class="secondary">Create referral link</button></form>'+
  '<input aria-label="Referral link" readonly id="inviteUrl" value="'+esc(referralLink(p,tag))+'"><div class="foot"><button class="action" data-copy="url">Copy link</button><button class="secondary" data-preview-invite>Try as new buyer</button></div>'+
  '<small>Use a general label. It appears in the link. This demo shows clients saved in this browser only.</small></section>'+
@@ -225,8 +226,9 @@ document.addEventListener('click',async e=>{
   const before=d.team;
   const old=before?.[p.role];
   const tag=directoryEntry(referralParams().get('ref'))===p?(referralParams().get('via')||'').slice(0,40):'';
-  d.team={...before,[p.role]:old?.code===p.code?old:{code:p.code,tag}};
+  d.team={...before,[p.role]:old?.code===p.code?old:{code:p.code,tag,since:today(),connection:crypto.randomUUID()}};
   if(!persist()){d.team=before;return}
+  if(old&&old.code!==p.code)localStorage.removeItem(workKey(key,old.code,old));
   if(modal.open){modal.close();render();toast('Your team has been updated.');return}
   removeReferral();
   if(Object.keys(d.team).length===2){finishReferral();return}
@@ -242,9 +244,11 @@ document.addEventListener('click',async e=>{
   const p=directoryEntry(a.removeTeam);
   const prior=d.team;d.team={...prior};delete d.team[p.role];
   if(!persist()){d.team=prior;return}
+  localStorage.removeItem(workKey(key,p.code,prior[p.role]));
   modal.close();render();toast('Team updated.');
  }
 });
 window.addEventListener('storage',e=>{
- if(route()==='portal'&&e.key?.startsWith(householdRoot))proDashboard();
+ if(route()==='portal'&&(e.key?.startsWith(householdRoot)||e.key?.startsWith('fha-work:')))proDashboard();
+ if(e.key?.startsWith('fha-work:'+key+':')&&['team','home'].includes(route()))render();
 });
